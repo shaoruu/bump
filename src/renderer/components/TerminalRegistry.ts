@@ -58,12 +58,17 @@ interface TerminalEntry {
   // Bumped on every (re)init so a late PTY creation for a pane that was closed
   // or restarted meanwhile can be detected and cleaned up instead of leaking.
   generation: number;
+  // True while the viewport is scrolled up into history (not following output).
+  isScrolledUp: boolean;
 }
 
 import { getThemeCache } from "../lib/theme-cache.js";
 
 class TerminalRegistry {
   private entries = new Map<string, TerminalEntry>();
+  // Keyed by pane rather than stored on the entry so a pane can subscribe
+  // before its terminal entry exists.
+  private scrollListeners = new Map<string, Set<() => void>>();
   private currentTheme: Record<string, string> | null = getThemeCache()?.terminalTheme ?? null;
 
   get(paneId: string): TerminalEntry | undefined {
@@ -91,6 +96,7 @@ class TerminalRegistry {
       isVisible: false,
       callbacks,
       generation: 0,
+      isScrolledUp: false,
     };
 
     this.entries.set(paneId, entry);
@@ -114,8 +120,39 @@ class TerminalRegistry {
     entry.isReady = false;
     entry.isVisible = false;
     entry.container.style.opacity = "0";
+    this.setScrolledUp(paneId, entry, false);
 
     this.initTerminal(paneId, entry);
+  }
+
+  private setScrolledUp(paneId: string, entry: TerminalEntry, scrolledUp: boolean) {
+    if (entry.isScrolledUp === scrolledUp) return;
+    entry.isScrolledUp = scrolledUp;
+    const listeners = this.scrollListeners.get(paneId);
+    if (listeners) for (const listener of listeners) listener();
+  }
+
+  isScrolledUp(paneId: string): boolean {
+    return this.entries.get(paneId)?.isScrolledUp ?? false;
+  }
+
+  subscribeScroll(paneId: string, listener: () => void): () => void {
+    let listeners = this.scrollListeners.get(paneId);
+    if (!listeners) {
+      listeners = new Set();
+      this.scrollListeners.set(paneId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && this.scrollListeners.get(paneId) === listeners) {
+        this.scrollListeners.delete(paneId);
+      }
+    };
+  }
+
+  scrollToBottom(paneId: string) {
+    this.entries.get(paneId)?.terminal?.scrollToBottom();
   }
 
   private async initTerminal(paneId: string, entry: TerminalEntry, cwd?: string) {
@@ -184,6 +221,10 @@ class TerminalRegistry {
       if (entry.terminalId) {
         window.bump.writeTerminal(entry.terminalId, data);
       }
+    });
+
+    const scrollDisposable = terminal.onScroll((viewportY) => {
+      this.setScrolledUp(paneId, entry, viewportY > 0);
     });
 
     let realUnsubData: (() => void) | null = null;
@@ -291,6 +332,7 @@ class TerminalRegistry {
       writeRaf = 0;
       writeBuffer = "";
       inputDisposable.dispose();
+      scrollDisposable.dispose();
       realUnsubData?.();
       realUnsubExit?.();
       resizeObserver.disconnect();

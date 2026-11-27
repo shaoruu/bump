@@ -1,10 +1,10 @@
-import { memo, useCallback, useRef, useEffect, useState, useMemo } from "react";
+import { memo, useCallback, useRef, useEffect, useState, useMemo, useSyncExternalStore } from "react";
 import { useAppStore } from "../store/appStore.js";
 import type { PaneNode } from "../store/appStore.js";
 import { SplitView } from "./SplitView.js";
 import { terminalRegistry } from "./TerminalRegistry.js";
 import { destroyWorkspace } from "../lib/workspace-lifecycle.js";
-import { CopyIcon, ZapIcon, MoreHorizontalIcon, CheckIcon } from "./Icons.js";
+import { CopyIcon, ZapIcon, MoreHorizontalIcon, CheckIcon, ArrowDownIcon } from "./Icons.js";
 import { Tooltip } from "./Tooltip.js";
 import { useMenuPosition, type Position } from "../hooks/useMenuPosition.js";
 
@@ -81,6 +81,15 @@ function useGitBranch(paneId: string): string | null {
   }, [terminalId]);
 
   return branch;
+}
+
+function useIsScrolledUp(paneId: string): boolean {
+  const subscribe = useCallback(
+    (listener: () => void) => terminalRegistry.subscribeScroll(paneId, listener),
+    [paneId]
+  );
+  const getSnapshot = useCallback(() => terminalRegistry.isScrolledUp(paneId), [paneId]);
+  return useSyncExternalStore(subscribe, getSnapshot);
 }
 
 function countLeaves(node: PaneNode): number {
@@ -381,13 +390,19 @@ function PaneSlot({ paneId }: { paneId: string }) {
     }
   }, [paneId]);
 
+  const handleScrollToBottom = useCallback(() => {
+    terminalRegistry.scrollToBottom(paneId);
+    terminalRegistry.focusTerminal(paneId);
+  }, [paneId]);
+
   const shortTitle = title.split("/").slice(-2).join("/");
   const cwd = useTerminalCwd(paneId);
   const branch = useGitBranch(paneId);
+  const isScrolledUp = useIsScrolledUp(paneId);
 
   return (
     <div
-      className={`h-full w-full relative flex flex-col transition-opacity ${isDragging ? "opacity-50" : ""}`}
+      className={`h-full w-full relative flex flex-col transition-opacity group/pane ${isDragging ? "opacity-50" : ""}`}
       onMouseDown={handleFocus}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
@@ -450,6 +465,18 @@ function PaneSlot({ paneId }: { paneId: string }) {
         </div>
       </div>
       <div ref={slotRef} className="flex-1 min-h-0" />
+      {isScrolledUp && isTerminalVisible && (
+        <button
+          type="button"
+          aria-label="Scroll to bottom"
+          title="Scroll to bottom"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={handleScrollToBottom}
+          className="absolute bottom-2 right-2 z-10 flex h-6 w-6 items-center justify-center border border-overlay/[0.08] bg-surface-2 text-text-secondary shadow-lg opacity-0 transition-[opacity,color] group-hover/pane:opacity-100 hover:text-text-primary"
+        >
+          <ArrowDownIcon size={12} />
+        </button>
+      )}
       {!isTerminalVisible && (
         <div className="absolute inset-x-0 top-6 bottom-0 z-20 flex items-center justify-center bg-surface-0 px-6">
           <div className="flex items-center gap-2 border border-overlay/[0.08] bg-surface-1 px-4 py-3 text-xs text-text-secondary shadow-lg">

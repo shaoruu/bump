@@ -892,6 +892,8 @@ export class Terminal implements ITerminalCore {
    * Scroll viewport to the bottom (current output)
    */
   public scrollToBottom(): void {
+    // Retarget any in-flight smooth scroll so it doesn't pull the viewport back up
+    this.targetViewportY = 0;
     if (this.viewportY !== 0) {
       this.viewportY = 0;
       this._renderNeeded = true;
